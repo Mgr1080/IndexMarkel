@@ -1,0 +1,708 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TERMINUS - Last Stand of Humanity</title>
+<style>
+* { box-sizing:border-box; }
+body {
+  margin:0;
+  background:#101820;
+  color:#e8f1f5;
+  font-family:Arial,sans-serif;
+  overflow-x:hidden;
+}
+header {
+  background:#172832;
+  padding:15px;
+  text-align:center;
+  border-bottom:2px solid #e34b35;
+}
+header h1 {
+  margin:0;
+  letter-spacing:5px;
+  color:#ff654b;
+}
+header p { color:#9db1bd; margin:5px; }
+#stats {
+  display:flex;
+  justify-content:center;
+  flex-wrap:wrap;
+  gap:25px;
+  padding:12px;
+  background:#1b303a;
+  font-weight:bold;
+}
+.stat { color:#ffc85b; }
+#game-wrap {
+  max-width:1100px;
+  margin:15px auto;
+  padding:0 10px;
+}
+canvas {
+  display:block;
+  width:100%;
+  background:#34483e;
+  border:3px solid #647c76;
+  cursor:crosshair;
+  border-radius:5px;
+}
+#controls {
+  display:flex;
+  justify-content:center;
+  gap:8px;
+  flex-wrap:wrap;
+  margin:12px 0;
+}
+button {
+  background:#253e4b;
+  color:white;
+  border:1px solid #56717e;
+  padding:11px 15px;
+  cursor:pointer;
+  border-radius:5px;
+  font-weight:bold;
+}
+button:hover { background:#416273; }
+button.selected { background:#b64b37; border-color:#ff8c70; }
+button:disabled { opacity:.4; cursor:not-allowed; }
+#panel {
+  background:#1b303a;
+  border:1px solid #48616c;
+  border-radius:5px;
+  padding:15px;
+  min-height:100px;
+  margin-top:10px;
+}
+#message {
+  color:#ffcb6b;
+  text-align:center;
+  padding:8px;
+  min-height:28px;
+}
+.small { color:#aabdc7; font-size:13px; }
+#help {
+  background:#172832;
+  padding:15px;
+  margin-top:15px;
+  line-height:1.6;
+  border-radius:5px;
+}
+</style>
+</head>
+<body>
+
+<header>
+<h1>TERMINUS</h1>
+<p>LAST STAND OF HUMANITY // EARTH DEFENSE COMMAND</p>
+</header>
+
+<div id="stats">
+<div>❤️ HUMANITY: <span class="stat" id="hp">20</span></div>
+<div>⚙ RESOURCES: <span class="stat" id="gold">250</span></div>
+<div>☠ WAVE: <span class="stat" id="wave">0</span></div>
+<div>🤖 ENEMIES: <span class="stat" id="enemies">0</span></div>
+</div>
+
+<div id="game-wrap">
+<canvas id="game" width="1000" height="570"></canvas>
+
+<div id="message">COMMANDER, THE ROBOT SWARM IS APPROACHING.</div>
+
+<div id="controls">
+<button onclick="chooseTower('gun')" id="gun">🔫 Machine Gun - 75</button>
+<button onclick="chooseTower('cannon')" id="cannon">💥 Cannon - 110</button>
+<button onclick="chooseTower('tesla')" id="tesla">⚡ Tesla - 130</button>
+<button onclick="chooseTower('sniper')" id="sniper">🎯 Sniper - 150</button>
+<button onclick="startWave()" id="waveBtn">START WAVE ▶</button>
+<button onclick="orbitalStrike()">☄ ORBITAL STRIKE</button>
+</div>
+
+<div id="panel">
+<b>DEFENSE COMMAND</b>
+<p class="small" id="info">
+Select a tower to construct it on an available building platform.
+Select an existing tower to inspect and upgrade it.
+</p>
+<div id="upgradeControls"></div>
+</div>
+
+<div id="help">
+<b>HOW TO PLAY</b>
+<br>
+1. Select a tower and click one of the circular construction platforms.
+<br>
+2. Stop the robot army from reaching the human settlement.
+<br>
+3. Earn resources by destroying robots.
+<br>
+4. Select an existing tower to upgrade it.
+<br>
+5. Survive increasingly dangerous waves.
+<br><br>
+<b>ENEMY INTELLIGENCE</b>
+<br>
+🔴 Scout: Fast, weak robots.
+<br>
+🟠 Assault: Standard combat machines.
+<br>
+🟣 Heavy: Armored destruction units.
+<br>
+⚫ Hunter: Extremely fast advanced robots.
+</div>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const path = [
+  {x:-20,y:140},
+  {x:190,y:140},
+  {x:190,y:390},
+  {x:430,y:390},
+  {x:430,y:170},
+  {x:700,y:170},
+  {x:700,y:440},
+  {x:1020,y:440}
+];
+
+const platforms = [
+  [105,75],[280,90],[110,290],
+  [310,470],[350,300],[520,90],
+  [550,290],[625,100],[790,290],
+  [850,350],[850,510],[465,490]
+];
+
+const towerTypes = {
+  gun:{
+    name:"Machine Gun",
+    cost:75,range:135,damage:12,
+    rate:450,color:"#64d6c0",speed:8
+  },
+  cannon:{
+    name:"Cannon",
+    cost:110,range:125,damage:48,
+    rate:1400,color:"#ff8d4a",speed:5
+  },
+  tesla:{
+    name:"Tesla",
+    cost:130,range:115,damage:24,
+    rate:1100,color:"#b78cff",speed:0
+  },
+  sniper:{
+    name:"Sniper",
+    cost:150,range:280,damage:85,
+    rate:1800,color:"#e5ed77",speed:12
+  }
+};
+
+let gold=250;
+let hp=20;
+let wave=0;
+let enemies=[];
+let towers=[];
+let bullets=[];
+let particles=[];
+let selectedType=null;
+let selectedTower=null;
+let running=false;
+let spawning=false;
+let spawnTimer=0;
+let spawned=0;
+let totalToSpawn=0;
+let lastTime=0;
+let strikeReady=true;
+let gameOver=false;
+
+function distance(a,b) {
+  return Math.hypot(a.x-b.x,a.y-b.y);
+}
+
+function message(text) {
+  document.getElementById("message").textContent=text;
+}
+
+function chooseTower(type) {
+  if(gameOver)return;
+  selectedType=type;
+  selectedTower=null;
+  document.querySelectorAll("#controls button").forEach(b=>b.classList.remove("selected"));
+  document.getElementById(type).classList.add("selected");
+  document.getElementById("info").textContent=
+    towerTypes[type].name+" selected. Click an empty platform to construct.";
+  document.getElementById("upgradeControls").innerHTML="";
+}
+
+function startWave() {
+  if(running || gameOver)return;
+  wave++;
+  running=true;
+  spawning=true;
+  spawned=0;
+  totalToSpawn=7+wave*3;
+  spawnTimer=0;
+  message("WARNING: ROBOT INVASION WAVE "+wave+" DETECTED!");
+  document.getElementById("waveBtn").disabled=true;
+}
+
+function spawnEnemy() {
+  let type="scout";
+  let roll=Math.random();
+
+  if(wave>=2 && roll>.55)type="assault";
+  if(wave>=3 && roll>.78)type="heavy";
+  if(wave>=4 && roll>.87)type="hunter";
+
+  const data={
+    scout:{hp:45,speed:1.5,r:11,reward:10,color:"#ff5555"},
+    assault:{hp:105,speed:1.05,r:14,reward:18,color:"#ff9a43"},
+    heavy:{hp:320,speed:.55,r:20,reward:35,color:"#b16aff"},
+    hunter:{hp:90,speed:2.5,r:12,reward:22,color:"#222831"}
+  }[type];
+
+  let scale=1+(wave-1)*.18;
+
+  enemies.push({
+    type,
+    x:path[0].x,y:path[0].y,
+    hp:data.hp*scale,
+    maxHp:data.hp*scale,
+    speed:data.speed*(1+wave*.035),
+    r:data.r,
+    reward:data.reward,
+    color:data.color,
+    segment:0,
+    dead:false
+  });
+}
+
+function updateEnemy(e,dt) {
+  let target=path[e.segment+1];
+  if(!target) {
+    e.dead=true;
+    hp--;
+    if(hp<=0)endGame();
+    return;
+  }
+
+  let dx=target.x-e.x;
+  let dy=target.y-e.y;
+  let d=Math.hypot(dx,dy);
+  let move=e.speed*dt/16.67;
+
+  if(d<=move) {
+    e.x=target.x;
+    e.y=target.y;
+    e.segment++;
+  } else {
+    e.x+=dx/d*move;
+    e.y+=dy/d*move;
+  }
+}
+
+function fire(tower,target) {
+  tower.lastShot=performance.now();
+
+  if(tower.type==="tesla") {
+    let targets=[target];
+    for(let e of enemies) {
+      if(e!==target && !e.dead &&
+         distance(e,target)<85 && targets.length<4) {
+        targets.push(e);
+      }
+    }
+    targets.forEach((e,i)=>{
+      e.hp-=tower.damage/(i===0?1:1.5);
+      particles.push({
+        x:e.x,y:e.y,color:"#c08cff",life:12
+      });
+    });
+    return;
+  }
+
+  bullets.push({
+    x:tower.x,y:tower.y,
+    target,
+    damage:tower.damage,
+    speed:tower.speed,
+    splash:tower.type==="cannon"?55:0,
+    color:tower.color
+  });
+}
+
+function updateTowers() {
+  const now=performance.now();
+
+  for(let t of towers) {
+    let targets=enemies
+      .filter(e=>!e.dead && distance(t,e)<=t.range)
+      .sort((a,b)=>b.segment-a.segment || b.x-a.x);
+
+    if(targets.length && now-t.lastShot>=t.rate) {
+      fire(t,targets[0]);
+    }
+  }
+}
+
+function updateBullets(dt) {
+  for(let b of bullets) {
+    if(!b.target || b.target.dead) {
+      b.dead=true;
+      continue;
+    }
+
+    let d=distance(b,b.target);
+    let step=b.speed*dt/16.67;
+
+    if(d<=step+8) {
+      let target=b.target;
+
+      if(b.splash>0) {
+        enemies.forEach(e=>{
+          if(!e.dead && distance(e,target)<b.splash) {
+            e.hp-=b.damage;
+          }
+        });
+        particles.push({
+          x:target.x,y:target.y,color:"#ff994c",life:25
+        });
+      } else {
+        target.hp-=b.damage;
+        particles.push({
+          x:target.x,y:target.y,color:b.color,life:8
+        });
+      }
+      b.dead=true;
+    } else {
+      b.x+=(b.target.x-b.x)/d*step;
+      b.y+=(b.target.y-b.y)/d*step;
+    }
+  }
+
+  bullets=bullets.filter(b=>!b.dead);
+}
+
+function updateEnemies(dt) {
+  enemies.forEach(e=>{
+    if(!e.dead)updateEnemy(e,dt);
+    if(e.hp<=0 && !e.dead) {
+      e.dead=true;
+      gold+=e.reward;
+      for(let i=0;i<5;i++) {
+        particles.push({
+          x:e.x,y:e.y,color:e.color,life:20
+        });
+      }
+    }
+  });
+
+  enemies=enemies.filter(e=>!e.dead);
+
+  if(spawning && spawned<totalToSpawn) {
+    spawnTimer-=dt;
+    if(spawnTimer<=0) {
+      spawnEnemy();
+      spawned++;
+      spawnTimer=Math.max(350,1100-wave*40);
+    }
+  }
+
+  if(spawning && spawned>=totalToSpawn && enemies.length===0) {
+    spawning=false;
+    running=false;
+    gold+=50+wave*10;
+    message("WAVE "+wave+" ELIMINATED. DEFENSE BONUS RECEIVED.");
+    document.getElementById("waveBtn").disabled=false;
+  }
+}
+
+function updateParticles() {
+  particles.forEach(p=>p.life--);
+  particles=particles.filter(p=>p.life>0);
+}
+
+function drawWorld() {
+  ctx.fillStyle="#34483e";
+  ctx.fillRect(0,0,1000,570);
+
+  // Terrain details
+  for(let i=0;i<70;i++) {
+    let x=(i*173)%1000;
+    let y=(i*97)%570;
+    ctx.fillStyle=i%2?"#3b5142":"#304238";
+    ctx.fillRect(x,y,28,18);
+  }
+
+  // Road
+  ctx.lineCap="round";
+  ctx.lineJoin="round";
+  ctx.strokeStyle="#252e31";
+  ctx.lineWidth=66;
+  ctx.beginPath();
+  path.forEach((p,i)=>{
+    if(i===0)ctx.moveTo(p.x,p.y);
+    else ctx.lineTo(p.x,p.y);
+  });
+  ctx.stroke();
+
+  ctx.strokeStyle="#59615c";
+  ctx.lineWidth=3;
+  ctx.setLineDash([14,16]);
+  ctx.beginPath();
+  path.forEach((p,i)=>{
+    if(i===0)ctx.moveTo(p.x,p.y);
+    else ctx.lineTo(p.x,p.y);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Human settlement
+  ctx.fillStyle="#244d65";
+  ctx.fillRect(920,370,80,130);
+  ctx.fillStyle="#6ec7e5";
+  ctx.fillRect(938,390,16,16);
+  ctx.fillRect(968,390,16,16);
+  ctx.fillStyle="#e8e8d0";
+  ctx.font="bold 12px Arial";
+  ctx.fillText("HUMAN HQ",925,360);
+
+  // Construction platforms
+  platforms.forEach(([x,y])=>{
+    ctx.beginPath();
+    ctx.arc(x,y,23,0,Math.PI*2);
+    ctx.fillStyle="#53665e";
+    ctx.fill();
+    ctx.strokeStyle="#a3b8a9";
+    ctx.lineWidth=2;
+    ctx.stroke();
+    ctx.fillStyle="#b6c5b9";
+    ctx.font="20px Arial";
+    ctx.fillText("+",x-6,y+7);
+  });
+}
+
+function drawTowers() {
+  towers.forEach(t=>{
+    ctx.beginPath();
+    ctx.arc(t.x,t.y,17,0,Math.PI*2);
+    ctx.fillStyle="#192b35";
+    ctx.fill();
+    ctx.strokeStyle=t.color;
+    ctx.lineWidth=4;
+    ctx.stroke();
+
+    ctx.fillStyle=t.color;
+    ctx.font="bold 18px Arial";
+    ctx.textAlign="center";
+    ctx.fillText(
+      {gun:"G",cannon:"C",tesla:"T",sniper:"S"}[t.type],
+      t.x,t.y+6
+    );
+
+    if(t===selectedTower) {
+      ctx.beginPath();
+      ctx.arc(t.x,t.y,t.range,0,Math.PI*2);
+      ctx.strokeStyle="rgba(255,255,255,.25)";
+      ctx.lineWidth=2;
+      ctx.stroke();
+    }
+  });
+  ctx.textAlign="left";
+}
+
+function drawEnemies() {
+  enemies.forEach(e=>{
+    ctx.save();
+    ctx.translate(e.x,e.y);
+
+    ctx.fillStyle=e.color;
+    ctx.beginPath();
+    ctx.arc(0,0,e.r,0,Math.PI*2);
+    ctx.fill();
+
+    ctx.fillStyle="#111";
+    ctx.fillRect(-6,-4,4,4);
+    ctx.fillRect(3,-4,4,4);
+
+    ctx.fillStyle="#333";
+    ctx.fillRect(-15,-e.r-10,30,5);
+    ctx.fillStyle="#55e078";
+    ctx.fillRect(-15,-e.r-10,30*Math.max(0,e.hp/e.maxHp),5);
+
+    ctx.restore();
+  });
+}
+
+function drawBullets() {
+  bullets.forEach(b=>{
+    ctx.fillStyle=b.color;
+    ctx.beginPath();
+    ctx.arc(b.x,b.y,5,0,Math.PI*2);
+    ctx.fill();
+  });
+}
+
+function drawParticles() {
+  particles.forEach(p=>{
+    ctx.globalAlpha=p.life/25;
+    ctx.fillStyle=p.color;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,4,0,Math.PI*2);
+    ctx.fill();
+  });
+  ctx.globalAlpha=1;
+}
+
+function render() {
+  drawWorld();
+  drawTowers();
+  drawEnemies();
+  drawBullets();
+  drawParticles();
+}
+
+function selectTower(t) {
+  selectedTower=t;
+  selectedType=null;
+  document.querySelectorAll("#controls button").forEach(b=>b.classList.remove("selected"));
+
+  document.getElementById("info").innerHTML=
+    "<b>"+towerTypes[t.type].name+"</b> | Level "+t.level+
+    "<br>Damage: "+Math.round(t.damage)+
+    " | Range: "+Math.round(t.range);
+
+  let upgrade=document.getElementById("upgradeControls");
+
+  upgrade.innerHTML=
+    '<button onclick="upgradeTower()">⬆ UPGRADE - '+t.upgradeCost+'</button> '+
+    '<button onclick="sellTower()">💰 SELL - '+Math.floor(towerTypes[t.type].cost*.6)+'</button>';
+}
+
+function upgradeTower() {
+  let t=selectedTower;
+  if(!t || gold<t.upgradeCost)return;
+
+  gold-=t.upgradeCost;
+  t.level++;
+  t.damage*=1.65;
+  t.range*=1.12;
+  t.rate*=.87;
+  t.upgradeCost=Math.floor(t.upgradeCost*1.7);
+
+  selectTower(t);
+  message("DEFENSE SYSTEM UPGRADED.");
+}
+
+function sellTower() {
+  if(!selectedTower)return;
+  gold+=Math.floor(towerTypes[selectedTower.type].cost*.6);
+  towers=towers.filter(t=>t!==selectedTower);
+  selectedTower=null;
+  document.getElementById("upgradeControls").innerHTML="";
+  document.getElementById("info").textContent="Tower sold.";
+}
+
+function orbitalStrike() {
+  if(!strikeReady || gameOver)return;
+  strikeReady=false;
+
+  enemies.forEach(e=>{
+    if(distance(e,{x:500,y:285})<280) {
+      e.hp-=250;
+      particles.push({
+        x:e.x,y:e.y,color:"#ffdd66",life:25
+      });
+    }
+  });
+
+  message("ORBITAL STRIKE DEPLOYED! RELOADING...");
+  setTimeout(()=>strikeReady=true,25000);
+}
+
+function endGame() {
+  gameOver=true;
+  running=false;
+  spawning=false;
+  message("HUMANITY HAS FALLEN. NEMESIS HAS CONQUERED EARTH.");
+  document.getElementById("waveBtn").disabled=true;
+}
+
+canvas.addEventListener("click",e=>{
+  if(gameOver)return;
+
+  const rect=canvas.getBoundingClientRect();
+  const x=(e.clientX-rect.left)*canvas.width/rect.width;
+  const y=(e.clientY-rect.top)*canvas.height/rect.height;
+
+  // Check existing towers
+  let clicked=towers.find(t=>distance(t,{x,y})<23);
+
+  if(clicked) {
+    selectTower(clicked);
+    return;
+  }
+
+  if(selectedType) {
+    let platform=platforms.find(p=>distance({x:p[0],y:p[1]},{x,y})<24);
+    if(!platform)return;
+
+    let [px,py]=platform;
+    if(towers.some(t=>t.x===px&&t.y===py))return;
+
+    let type=towerTypes[selectedType];
+    if(gold<type.cost) {
+      message("INSUFFICIENT RESOURCES.");
+      return;
+    }
+
+    gold-=type.cost;
+    towers.push({
+      type:selectedType,
+      x:px,y:py,
+      damage:type.damage,
+      range:type.range,
+      rate:type.rate,
+      lastShot:0,
+      color:type.color,
+      speed:type.speed,
+      level:1,
+      upgradeCost:Math.floor(type.cost*.85)
+    });
+
+    message(type.name+" DEFENSE CONSTRUCTED.");
+    selectedType=null;
+    document.querySelectorAll("#controls button").forEach(b=>b.classList.remove("selected"));
+    document.getElementById("info").textContent="Defense structure operational.";
+  }
+});
+
+function updateStats() {
+  document.getElementById("hp").textContent=hp;
+  document.getElementById("gold").textContent=gold;
+  document.getElementById("wave").textContent=wave;
+  document.getElementById("enemies").textContent=enemies.length;
+}
+
+function loop(time) {
+  let dt=Math.min(time-lastTime,50);
+  lastTime=time;
+
+  if(!gameOver) {
+    updateEnemies(dt);
+    updateTowers();
+    updateBullets(dt);
+    updateParticles();
+  }
+
+  render();
+  updateStats();
+  requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
