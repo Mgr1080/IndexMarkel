@@ -55,13 +55,14 @@ button:disabled { opacity:.4; cursor:not-allowed; }
 <div id="stats">
   <div>❤️ HUMANITY: <span class="stat" id="hp">20</span></div>
   <div>⚙ RESOURCES: <span class="stat" id="gold">250</span></div>
-  <div>☠ WAVE: <span class="stat" id="wave">0</span></div>
+  <div>☠ WAVE: <span class="stat" id="wave">0</span>/50</div>
+  <div>🏰 CAMPAIGN: <span class="stat" id="campaignLevel">1</span>/5</div>
   <div>🤖 ENEMIES: <span class="stat" id="enemies">0</span></div>
 </div>
 
 <div id="game-wrap">
   <canvas id="game" width="1000" height="570"></canvas>
-  <div id="message">COMMANDER, THE ROBOT SWARM IS APPROACHING.</div>
+  <div id="message">CAMPAIGN MODE: 5 SECTORS · 10 WAVES PER SECTOR. COMMANDER, DEFEND HUMANITY.</div>
 
   <div id="controls">
     <button onclick="chooseTower('gun')" id="gun">🔫 Machine Gun - 75</button>
@@ -76,8 +77,8 @@ button:disabled { opacity:.4; cursor:not-allowed; }
   <div id="panel">
     <b>DEFENSE COMMAND</b>
     <p class="small" id="info">
-      Select a tower to construct it on an available building platform.
-      Select an existing tower to inspect and upgrade it.
+      Campaign: survive 50 waves across 5 sectors. The battlefield changes every 10 waves,
+      and later sectors open additional enemy routes. Select a tower to build or inspect one.
     </p>
     <div id="upgradeControls"></div>
   </div>
@@ -103,11 +104,46 @@ button:disabled { opacity:.4; cursor:not-allowed; }
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 
-const path = [
-  {x:-20,y:140}, {x:190,y:140}, {x:190,y:390},
-  {x:430,y:390}, {x:430,y:170}, {x:700,y:170},
-  {x:700,y:440}, {x:1020,y:440}
+// Each campaign sector has its own battlefield. Later sectors add alternate routes.
+const campaignPaths = [
+  [
+    [{x:-20,y:140},{x:190,y:140},{x:190,y:390},{x:430,y:390},{x:430,y:170},{x:700,y:170},{x:700,y:440},{x:1020,y:440}]
+  ],
+  [
+    [{x:-20,y:90},{x:250,y:90},{x:250,y:300},{x:470,y:300},{x:470,y:170},{x:760,y:170},{x:760,y:440},{x:1020,y:440}]
+  ],
+  [
+    [{x:-20,y:110},{x:180,y:110},{x:180,y:390},{x:430,y:390},{x:430,y:170},{x:700,y:170},{x:700,y:440},{x:1020,y:440}],
+    [{x:500,y:-20},{x:500,y:115},{x:820,y:115},{x:820,y:440},{x:1020,y:440}]
+  ],
+  [
+    [{x:-20,y:80},{x:260,y:80},{x:260,y:260},{x:470,y:260},{x:470,y:470},{x:820,y:470},{x:820,y:440},{x:1020,y:440}],
+    [{x:350,y:-20},{x:350,y:180},{x:650,y:180},{x:650,y:440},{x:1020,y:440}]
+  ],
+  [
+    [{x:-20,y:100},{x:180,y:100},{x:180,y:390},{x:430,y:390},{x:430,y:170},{x:700,y:170},{x:700,y:440},{x:1020,y:440}],
+    [{x:500,y:-20},{x:500,y:130},{x:820,y:130},{x:820,y:440},{x:1020,y:440}],
+    [{x:-20,y:520},{x:220,y:520},{x:220,y:455},{x:600,y:455},{x:600,y:440},{x:1020,y:440}]
+  ]
 ];
+let campaignLevel = 1;
+let paths = [];
+
+function loadCampaignLevel(level) {
+  const safeLevel = Math.max(1, Math.min(5, level));
+  const nextPaths = campaignPaths[safeLevel - 1];
+
+  if (!Array.isArray(nextPaths) || nextPaths.length === 0) {
+    console.error("Campaign sector " + safeLevel + " has no valid routes.");
+    message("CAMPAIGN LOAD ERROR — SECTOR " + safeLevel + " COULD NOT LOAD.");
+    return false;
+  }
+
+  campaignLevel = safeLevel;
+  // Copy route points so each loaded sector has its own active map data.
+  paths = nextPaths.map(route => route.map(point => ({x: point.x, y: point.y})));
+  return true;
+}
 
 const platforms = [
   [105,75],[280,90],[110,290],[310,470],[350,300],[520,90],
@@ -131,6 +167,7 @@ const advancedTowers = {
 const ADVANCED_UPGRADE_COST = 260;
 
 let gold=250, hp=20, wave=0;
+const FINAL_WAVE = 50;
 let enemies=[], towers=[], bullets=[], particles=[];
 let selectedType=null, selectedTower=null;
 let running=false, spawning=false, spawnTimer=0, spawned=0, totalToSpawn=0;
@@ -156,14 +193,19 @@ function chooseTower(type) {
 }
 
 function startWave() {
-  if(running || gameOver)return;
+  if(running || gameOver || wave>=FINAL_WAVE)return;
   wave++;
+  const nextLevel=Math.min(5,Math.floor((wave-1)/10)+1);
+  if(nextLevel!==campaignLevel) {
+    if(!loadCampaignLevel(nextLevel)) return;
+    message("SECTOR "+campaignLevel+" LOADED — "+paths.length+" ENEMY ROUTE"+(paths.length===1?"":"S")+" ACTIVE.");
+  }
   running=true;
   spawning=true;
   spawned=0;
   totalToSpawn=7+wave*3;
   spawnTimer=0;
-  message("WARNING: ROBOT INVASION WAVE "+wave+" DETECTED!");
+  if(wave%10!==1 || wave===1) message("SECTOR "+campaignLevel+" · WAVE "+wave+"/50 — INCOMING ROBOT INVASION!");
   document.getElementById("waveBtn").disabled=true;
 }
 
@@ -181,8 +223,11 @@ function spawnEnemy() {
   }[type];
 
   let scale=1+(wave-1)*.18;
+  const availablePaths = paths.length ? paths : campaignPaths[0];
+  const chosenPath=availablePaths[Math.floor(Math.random()*availablePaths.length)];
+  const enemyPath=chosenPath.map(point => ({x:point.x,y:point.y}));
   enemies.push({
-    type,x:path[0].x,y:path[0].y,
+    type,x:enemyPath[0].x,y:enemyPath[0].y,path:enemyPath,
     hp:data.hp*scale,maxHp:data.hp*scale,
     speed:data.speed*(1+wave*.035),r:data.r,
     reward:data.reward,color:data.color,segment:0,dead:false
@@ -190,7 +235,8 @@ function spawnEnemy() {
 }
 
 function updateEnemy(e,dt) {
-  let target=path[e.segment+1];
+  const route = Array.isArray(e.path) && e.path.length ? e.path : campaignPaths[0][0];
+  let target=route[e.segment+1];
   if(!target) {
     e.dead=true;
     hp--;
@@ -311,8 +357,19 @@ function updateEnemies(dt) {
   }
   if(spawning && spawned>=totalToSpawn && enemies.length===0) {
     spawning=false; running=false; gold+=50+wave*10;
-    message("WAVE "+wave+" ELIMINATED. DEFENSE BONUS RECEIVED.");
-    document.getElementById("waveBtn").disabled=false;
+    if(wave===FINAL_WAVE) {
+      gameOver=true;
+      message("CAMPAIGN COMPLETE — ALL 5 SECTORS SECURED. HUMANITY SURVIVES!");
+      document.getElementById("waveBtn").disabled=true;
+    } else if(wave%10===0) {
+      const nextSector=campaignLevel+1;
+      const nextRouteCount=campaignPaths[nextSector-1].length;
+      message("SECTOR "+campaignLevel+" CLEARED! SECTOR "+nextSector+" IS READY WITH "+nextRouteCount+" ROUTE"+(nextRouteCount===1?"":"S")+".");
+      document.getElementById("waveBtn").disabled=false;
+    } else {
+      message("WAVE "+wave+" ELIMINATED. DEFENSE BONUS RECEIVED.");
+      document.getElementById("waveBtn").disabled=false;
+    }
   }
 }
 
@@ -331,15 +388,17 @@ function drawWorld() {
   }
 
   ctx.lineCap="round"; ctx.lineJoin="round";
-  ctx.strokeStyle="#252e31"; ctx.lineWidth=66;
-  ctx.beginPath();
-  path.forEach((p,i)=>{ if(i===0)ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
-  ctx.stroke();
-
-  ctx.strokeStyle="#59615c"; ctx.lineWidth=3; ctx.setLineDash([14,16]);
-  ctx.beginPath();
-  path.forEach((p,i)=>{ if(i===0)ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
-  ctx.stroke(); ctx.setLineDash([]);
+  paths.forEach((route,index)=>{
+    ctx.strokeStyle="#252e31"; ctx.lineWidth=66;
+    ctx.beginPath();
+    route.forEach((p,i)=>{ if(i===0)ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
+    ctx.stroke();
+    ctx.strokeStyle=index===0?"#879087":"#c18a55";
+    ctx.lineWidth=3; ctx.setLineDash([14,16]);
+    ctx.beginPath();
+    route.forEach((p,i)=>{ if(i===0)ctx.moveTo(p.x,p.y); else ctx.lineTo(p.x,p.y); });
+    ctx.stroke(); ctx.setLineDash([]);
+  });
 
   ctx.fillStyle="#244d65"; ctx.fillRect(920,370,80,130);
   ctx.fillStyle="#6ec7e5"; ctx.fillRect(938,390,16,16); ctx.fillRect(968,390,16,16);
@@ -536,6 +595,7 @@ function updateStats() {
   document.getElementById("hp").textContent=hp;
   document.getElementById("gold").textContent=gold;
   document.getElementById("wave").textContent=wave;
+  document.getElementById("campaignLevel").textContent=campaignLevel;
   document.getElementById("enemies").textContent=enemies.length;
 }
 
@@ -553,7 +613,8 @@ function loop(time) {
   }
   render();
   updateStats();
-  requestAnimationFrame(loop);
+  loadCampaignLevel(1);
+requestAnimationFrame(loop);
 }
 
 requestAnimationFrame(loop);
