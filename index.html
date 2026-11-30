@@ -87,9 +87,10 @@ button:disabled { opacity:.4; cursor:not-allowed; }
     1. Select a tower and click one of the circular construction platforms.<br>
     2. Stop the robot army from reaching the human settlement.<br>
     3. Earn resources by destroying robots.<br>
-    4. Select an existing tower to upgrade it, up to Level 5.<br>
-    5. Change simulation speed between 1×, 2× and 4×.<br>
-    6. Survive increasingly dangerous waves.<br><br>
+    4. Upgrade regular towers to Level 5, then spend 260 resources to specialize them into a Level-6 advanced tower.<br>
+    5. Choose Missile Battery, Laser Cannon, Railgun or Drone Hangar as the Level-6 specialization.<br>
+    6. Change simulation speed between 1×, 2× and 4×.<br>
+    7. Survive increasingly dangerous waves.<br><br>
     <b>ENEMY INTELLIGENCE</b><br>
     🔴 Scout: Fast, weak robots.<br>
     🟠 Assault: Standard combat machines.<br>
@@ -119,6 +120,15 @@ const towerTypes = {
   tesla:{name:"Tesla",cost:130,range:115,damage:24,rate:1100,color:"#b78cff",speed:0},
   sniper:{name:"Sniper",cost:150,range:280,damage:85,rate:1800,color:"#e5ed77",speed:12}
 };
+
+// Level-6 specializations unlocked after a regular tower reaches Level 5.
+const advancedTowers = {
+  missile:{name:"Missile Battery",range:185,damage:115,rate:1750,color:"#ff8748",speed:6,splash:88,description:"Heavy area damage"},
+  laser:{name:"Laser Cannon",range:215,damage:72,rate:650,color:"#ff4d72",speed:0,description:"Instant precision beam"},
+  railgun:{name:"Railgun",range:330,damage:190,rate:2300,color:"#b8d7e8",speed:18,description:"Long-range armor piercing"},
+  drone:{name:"Drone Hangar",range:190,damage:34,rate:650,color:"#79e0a1",speed:10,description:"Three-drone volleys"}
+};
+const ADVANCED_UPGRADE_COST = 260;
 
 let gold=250, hp=20, wave=0;
 let enemies=[], towers=[], bullets=[], particles=[];
@@ -198,6 +208,36 @@ function updateEnemy(e,dt) {
 
 function fire(tower,target) {
   tower.lastShot=simTime;
+
+  if(tower.type==="laser") {
+    target.hp-=tower.damage;
+    particles.push({x:target.x,y:target.y,color:tower.color,life:18});
+    return;
+  }
+  if(tower.type==="railgun") {
+    target.hp-=tower.damage;
+    let hit=0;
+    for(const e of enemies) {
+      if(e!==target && !e.dead && hit<2 && distance(e,target)<34) {
+        e.hp-=tower.damage*.55;
+        hit++;
+        particles.push({x:e.x,y:e.y,color:tower.color,life:12});
+      }
+    }
+    particles.push({x:target.x,y:target.y,color:tower.color,life:18});
+    return;
+  }
+  if(tower.type==="drone") {
+    const targets=enemies
+      .filter(e=>!e.dead && distance(tower,e)<=tower.range)
+      .sort((a,b)=>b.segment-a.segment || b.x-a.x)
+      .slice(0,3);
+    targets.forEach((e,i)=>bullets.push({
+      x:tower.x+(i-1)*7,y:tower.y,target:e,
+      damage:tower.damage,speed:tower.speed,splash:0,color:tower.color
+    }));
+    return;
+  }
   if(tower.type==="tesla") {
     let targets=[target];
     for(let e of enemies) {
@@ -211,7 +251,9 @@ function fire(tower,target) {
   }
   bullets.push({
     x:tower.x,y:tower.y,target,damage:tower.damage,
-    speed:tower.speed,splash:tower.type==="cannon"?55:0,color:tower.color
+    speed:tower.speed,
+    splash:tower.type==="missile"?advancedTowers.missile.splash:(tower.type==="cannon"?55:0),
+    color:tower.color
   });
 }
 
@@ -317,7 +359,8 @@ function drawTowers() {
     ctx.fillStyle="#192b35"; ctx.fill();
     ctx.strokeStyle=t.color; ctx.lineWidth=4; ctx.stroke();
     ctx.fillStyle=t.color; ctx.font="bold 18px Arial"; ctx.textAlign="center";
-    ctx.fillText({gun:"G",cannon:"C",tesla:"T",sniper:"S"}[t.type],t.x,t.y+6);
+    const towerGlyph={gun:"G",cannon:"C",tesla:"T",sniper:"S",missile:"M",laser:"L",railgun:"R",drone:"D"}[t.type] || "?";
+    ctx.fillText(towerGlyph,t.x,t.y+6);
 
     // Small level indicator
     ctx.fillStyle="#ffffff"; ctx.font="bold 10px Arial";
@@ -359,23 +402,64 @@ function drawParticles() {
 function render() { drawWorld(); drawTowers(); drawEnemies(); drawBullets(); drawParticles(); }
 
 function selectTower(t) {
-  selectedTower=t; selectedType=null;
+  selectedTower=t;
+  selectedType=null;
   document.querySelectorAll("#controls button").forEach(b=>b.classList.remove("selected"));
+
+  const infoName=advancedTowers[t.type]?.name || towerTypes[t.type].name;
+  const isAdvanced=!!advancedTowers[t.type];
   document.getElementById("info").innerHTML=
-    "<b>"+towerTypes[t.type].name+"</b> | Level "+t.level+"/5"+
+    "<b>"+infoName+"</b> | Level "+t.level+(isAdvanced?" (ADVANCED)":"/5")+
     "<br>Damage: "+Math.round(t.damage)+" | Range: "+Math.round(t.range);
 
   let upgrade=document.getElementById("upgradeControls");
-  upgrade.innerHTML=
-    (t.level<5
-      ? '<button onclick="upgradeTower()">⬆ UPGRADE - '+t.upgradeCost+'</button> '
-      : '<button disabled>⭐ MAX LEVEL REACHED (5/5)</button> ') +
-    '<button onclick="sellTower()">💰 SELL - '+Math.floor(towerTypes[t.type].cost*.6)+'</button>';
+  if(t.level===5 && !isAdvanced) {
+    upgrade.innerHTML=
+      '<div class="small" style="margin:8px 0">CHOOSE A LEVEL-6 SPECIALIZATION · COST: '+ADVANCED_UPGRADE_COST+'</div>'+
+      '<button onclick="evolveTower(\'missile\')">🚀 MISSILE BATTERY</button> '+
+      '<button onclick="evolveTower(\'laser\')">🔴 LASER CANNON</button> '+
+      '<button onclick="evolveTower(\'railgun\')">⚡ RAILGUN</button> '+
+      '<button onclick="evolveTower(\'drone\')">🛸 DRONE HANGAR</button> '+
+      '<button onclick="sellTower()">💰 SELL - '+Math.floor(t.baseCost*.6)+'</button>';
+  } else if(isAdvanced) {
+    upgrade.innerHTML=
+      '<button disabled>⭐ ADVANCED LEVEL 6 — MAXED</button> '+
+      '<button onclick="sellTower()">💰 SELL - '+Math.floor(t.baseCost*.6)+'</button>';
+  } else {
+    upgrade.innerHTML=
+      (t.level<5
+        ? '<button onclick="upgradeTower()">⬆ UPGRADE - '+t.upgradeCost+'</button> '
+        : '<button disabled>⭐ MAX LEVEL REACHED (5/5)</button> ') +
+      '<button onclick="sellTower()">💰 SELL - '+Math.floor(t.baseCost*.6)+'</button>';
+  }
+}
+
+function evolveTower(specialization) {
+  const t=selectedTower;
+  const spec=advancedTowers[specialization];
+  if(!t || t.level!==5 || !spec) return;
+  if(gold<ADVANCED_UPGRADE_COST) {
+    message("INSUFFICIENT RESOURCES FOR ADVANCED CONVERSION.");
+    return;
+  }
+
+  gold-=ADVANCED_UPGRADE_COST;
+  t.type=specialization;
+  t.level=6;
+  t.range=spec.range;
+  t.damage=spec.damage;
+  t.rate=spec.rate;
+  t.color=spec.color;
+  t.speed=spec.speed;
+  t.lastShot=simTime;
+
+  selectTower(t);
+  message("TOWER UPGRADED TO "+spec.name+" — LEVEL 6!");
 }
 
 function upgradeTower() {
   let t=selectedTower;
-  if(!t || t.level>=5 || gold<t.upgradeCost)return;
+  if(!t || t.level>=5 || advancedTowers[t.type] || gold<t.upgradeCost)return;
 
   gold-=t.upgradeCost;
   t.level++;
@@ -438,7 +522,8 @@ canvas.addEventListener("click",e=>{
     towers.push({
       type:selectedType,x:px,y:py,damage:type.damage,range:type.range,
       rate:type.rate,lastShot:0,color:type.color,speed:type.speed,
-      level:1,upgradeCost:Math.floor(type.cost*.85)
+      level:1,upgradeCost:Math.floor(type.cost*.85),
+      baseType:selectedType,baseCost:type.cost
     });
     message(type.name+" DEFENSE CONSTRUCTED.");
     selectedType=null;
